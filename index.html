@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced Video Stabilizer</title>
+    <style>
+        *, ::before, ::after {
+            box-sizing: border-box;
+            border-width: 0;
+            border-style: solid;
+            border-color: #e5e7eb;
+        }
+        html {
+            line-height: 1.5;
+            -webkit-text-size-adjust: 100%;
+        }
+        body {
+            margin: 0;
+            line-height: inherit;
+            background-color: #f3f4f6;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+        }
+        .bg-white {
+            background-color: #ffffff;
+        }
+        .p-6 {
+            padding: 1.5rem;
+        }
+        .rounded-lg {
+            border-radius: 0.5rem;
+        }
+        .shadow-lg {
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .w-full {
+            width: 100%;
+        }
+        .max-w-lg {
+            max-width: 32rem;
+        }
+        .text-2xl {
+            font-size: 1.5rem;
+            line-height: 2rem;
+        }
+        .font-bold {
+            font-weight: 700;
+        }
+        .mb-4 {
+            margin-bottom: 1rem;
+        }
+        .text-center {
+            text-align: center;
+        }
+        .flex {
+            display: flex;
+        }
+        .flex-col {
+            flex-direction: column;
+        }
+        .items-center {
+            align-items: center;
+        }
+        .h-64 {
+            height: 16rem;
+        }
+        .border-2 {
+            border-width: 2px;
+        }
+        .border-gray-300 {
+            border-color: #d1d5db;
+        }
+        .mt-4 {
+            margin-top: 1rem;
+        }
+        .bg-gray-200 {
+            background-color: #e5e7eb;
+        }
+        .rounded-full {
+            border-radius: 9999px;
+        }
+        .h-2\.5 {
+            height: 0.625rem;
+        }
+        .space-x-4 > :not([hidden]) ~ :not([hidden]) {
+            margin-left: 1rem;
+        }
+        .bg-blue-500 {
+            background-color: #3b82f6;
+        }
+        .text-white {
+            color: #ffffff;
+        }
+        .px-4 {
+            padding-left: 1rem;
+            padding-right: 1rem;
+        }
+        .py-2 {
+            padding-top: 0.5rem;
+            padding-bottom: 0.5rem;
+        }
+        .rounded {
+            border-radius: 0.25rem;
+        }
+        .hover\:bg-blue-600:hover {
+            background-color: #2563eb;
+        }
+        .bg-green-500 {
+            background-color: #22c55e;
+        }
+        .hover\:bg-green-600:hover {
+            background-color: #16a34a;
+        }
+        .text-blue-500 {
+            color: #3b82f6;
+        }
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-lg">
+        <h1 class="text-2xl font-bold mb-4 text-center">Advanced Video Stabilizer</h1>
+        <div class="flex flex-col items-center">
+            <input type="file" id="videoUpload" accept="video/*" class="mb-4">
+            <video id="inputVideo" controls class="w-full h-64 border-2 border-gray-300 hidden"></video>
+            <canvas id="outputCanvas" class="w-full h-64 border-2 border-gray-300 mt-4 hidden"></canvas>
+            <div id="progress" class="w-full bg-gray-200 rounded-full h-2.5 mb-4 hidden">
+                <div id="progressBar" class="bg-blue-500 h-2.5 rounded-full" style="width: 0%"></div>
+            </div>
+            <div class="mt-4 flex space-x-4">
+                <button id="stabilizeBtn" class="bg-green-500 text-white px-4 py-2 rounded hover:bg-green-600 hidden">Stabilize and Download</button>
+            </div>
+            <a id="downloadLink" class="mt-4 text-blue-500 hidden">Download Stabilized Video</a>
+        </div>
+    </div>
+
+    <script>
+        const uploadInput = document.getElementById('videoUpload');
+        const video = document.getElementById('inputVideo');
+        const canvas = document.getElementById('outputCanvas');
+        const ctx = canvas.getContext('2d');
+        const stabilizeBtn = document.getElementById('stabilizeBtn');
+        const progressDiv = document.getElementById('progress');
+        const progressBar = document.getElementById('progressBar');
+        const downloadLink = document.getElementById('downloadLink');
+
+        let fps = 30;
+        let searchRange = 15;
+        let blockSize = 16;
+        let blockStep = 16;
+
+        uploadInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                const url = URL.createObjectURL(file);
+                video.src = url;
+                video.onloadedmetadata = () => {
+                    video.classList.remove('hidden');
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    stabilizeBtn.classList.remove('hidden');
+                };
+            }
+        });
+
+        function getGray(imageData) {
+            const width = imageData.width;
+            const height = imageData.height;
+            const data = imageData.data;
+            const gray = new Float32Array(width * height);
+            for (let i = 0; i < width * height; i++) {
+                const r = data[i * 4];
+                const g = data[i * 4 + 1];
+                const b = data[i * 4 + 2];
+                gray[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+            }
+            return { data: gray, width, height };
+        }
+
+        function interpolatePixel(gray, x, y, width, height) {
+            const x0 = Math.floor(x), x1 = Math.ceil(x);
+            const y0 = Math.floor(y), y1 = Math.ceil(y);
+            const fx = x - x0, fy = y - y0;
+
+            if (x0 < 0 || x1 >= width || y0 < 0 || y1 >= height) return 0;
+
+            const p00 = gray.data[y0 * width + x0] || 0;
+            const p10 = gray.data[y0 * width + x1] || 0;
+            const p01 = gray.data[y1 * width + x0] || 0;
+            const p11 = gray.data[y1 * width + x1] || 0;
+
+            return (1 - fx) * (1 - fy) * p00 + fx * (1 - fy) * p10 +
+                   (1 - fx) * fy * p01 + fx * fy * p11;
+        }
+
+        function getMotionVector(currGray, prevGray) {
+            const width = currGray.width;
+            const height = currGray.height;
+            let sumDx = 0, sumDy = 0, count = 0;
+
+            for (let y = 0; y < height - blockSize; y += blockStep) {
+                for (let x = 0; x < width - blockSize; x += blockStep) {
+                    let minDiff = Infinity;
+                    let bestDx = 0, bestDy = 0;
+
+                    for (let dy = -searchRange; dy <= searchRange; dy += 0.5) {
+                        for (let dx = -searchRange; dx <= searchRange; dx += 0.5) {
+                            let diff = 0;
+                            for (let i = 0; i < blockSize; i++) {
+                                for (let j = 0; j < blockSize; j++) {
+                                    const currX = x + j;
+                                    const currY = y + i;
+                                    const prevX = currX + dx;
+                                    const prevY = currY + dy;
+                                    if (prevX >= 0 && prevX < width - 1 && prevY >= 0 && prevY < height - 1) {
+                                        const currVal = currGray.data[currY * width + currX];
+                                        const prevVal = interpolatePixel(prevGray, prevX, prevY, width, height);
+                                        diff += Math.abs(currVal - prevVal);
+                                    } else {
+                                        diff += 255;
+                                    }
+                                }
+                            }
+                            if (diff < minDiff) {
+                                minDiff = diff;
+                                bestDx = dx;
+                                bestDy = dy;
+                            }
+                        }
+                    }
+                    sumDx += bestDx;
+                    sumDy += bestDy;
+                    count++;
+                }
+            }
+
+            return count > 0 ? { dx: sumDx / count, dy: sumDy / count } : { dx: 0, dy: 0 };
+        }
+
+        function gaussianWeight(distance, sigma = 5) {
+            return Math.exp(-(distance * distance) / (2 * sigma * sigma));
+        }
+
+        function smoothPath(path, window = 20) {
+            const smoothed = [];
+            const sigma = window / 4; // Adjust sigma based on window size
+            for (let i = 0; i < path.length; i++) {
+                let sumX = 0, sumY = 0, sumW = 0;
+                const start = Math.max(0, i - window);
+                const end = Math.min(path.length - 1, i + window);
+                for (let j = start; j <= end; j++) {
+                    const weight = gaussianWeight(j - i, sigma);
+                    sumX += path[j].x * weight;
+                    sumY += path[j].y * weight;
+                    sumW += weight;
+                }
+                smoothed.push({ x: sumX / sumW, y: sumY / sumW });
+            }
+            return smoothed;
+        }
+
+        async function computeMotions() {
+            const motions = [];
+            let prevGray = null;
+            const step = 1 / fps;
+            const numFrames = Math.floor(video.duration / step) + 1;
+            video.muted = true;
+            video.pause();
+
+            for (let i = 0; i < numFrames; i++) {
+                const progress = (i / numFrames) * 50;
+                progressBar.style.width = `${progress}%`;
+
+                video.currentTime = i * step;
+                await new Promise(resolve => video.onseeked = resolve);
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const currImageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const currGray = getGray(currImageData);
+
+                if (prevGray) {
+                    const motion = getMotionVector(currGray, prevGray);
+                    motions.push(motion);
+                } else {
+                    motions.push({ dx: 0, dy: 0 });
+                }
+
+                prevGray = currGray;
+            }
+
+            return motions;
+        }
+
+        async function stabilizeVideo() {
+            progressDiv.classList.remove('hidden');
+            downloadLink.classList.add('hidden');
+            stabilizeBtn.disabled = true;
+
+            const motions = await computeMotions();
+
+            const path = [{ x: 0, y: 0 }];
+            for (let i = 1; i < motions.length; i++) {
+                const last = path[path.length - 1];
+                path.push({ x: last.x - motions[i].dx, y: last.y - motions[i].dy });
+            }
+
+            const smoothed = smoothPath(path, 20);
+
+            const corrections = [];
+            for (let i = 0; i < path.length; i++) {
+                corrections.push({
+                    x: smoothed[i].x - path[i].x,
+                    y: smoothed[i].y - path[i].y
+                });
+            }
+
+            const stream = canvas.captureStream(fps);
+            const recorder = new MediaRecorder(stream, { 
+                mimeType: 'video/webm;codecs=vp9',
+                videoBitsPerSecond: 2500000 // Higher bitrate for faster encoding
+            });
+            const recordedBlobs = [];
+            recorder.ondataavailable = event => recordedBlobs.push(event.data);
+            recorder.onstop = () => {
+                const blob = new Blob(recordedBlobs, { type: 'video/webm' });
+                const url = URL.createObjectURL(blob);
+                downloadLink.href = url;
+                downloadLink.download = 'stabilized.webm';
+                downloadLink.classList.remove('hidden');
+                downloadLink.textContent = 'Download Stabilized Video';
+                downloadLink.click(); // Auto-trigger download
+                stabilizeBtn.disabled = false;
+                progressDiv.classList.add('hidden');
+                progressBar.style.width = '0%';
+                setTimeout(() => URL.revokeObjectURL(url), 100); // Clean up URL
+            };
+
+            recorder.start();
+
+            const step = 1 / fps;
+            const numFrames = path.length;
+            let frameIndex = 0;
+
+            async function renderFrame() {
+                if (frameIndex >= numFrames) {
+                    recorder.stop();
+                    return;
+                }
+
+                const progress = 50 + (frameIndex / numFrames) * 50;
+                progressBar.style.width = `${progress}%`;
+
+                video.currentTime = frameIndex * step;
+                await new Promise(resolve => video.onseeked = resolve);
+
+                const corr = corrections[frameIndex];
+                ctx.setTransform(1, 0, 0, 1, corr.x, corr.y); // Use transform for efficiency
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                ctx.resetTransform();
+
+                frameIndex++;
+                requestAnimationFrame(renderFrame);
+            }
+
+            await renderFrame();
+        }
+
+        stabilizeBtn.addEventListener('click', stabilizeVideo);
+    </script>
+</body>
+</html>
